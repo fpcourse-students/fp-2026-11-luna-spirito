@@ -7,6 +7,8 @@ import Data.Functor ((<&>))
 import Data.IORef
 import MetaUtils
 import System.Random (StdGen, mkStdGen, uniform)
+import System.IO.Error (modifyIOError)
+import Control.Monad (when)
 
 
 -- 2.1. Первая ошибка.
@@ -23,8 +25,10 @@ instance Applicative (Res e) where
     Err e -> Err e
     Ok f -> fmap f value
 
-todoImpl ''Monad ''Res
-
+instance Monad (Res e) where
+  a >>= f = case a of
+    Err e -> Err e
+    Ok x -> f x
 
 -- 2.2. Локальное окружение через State.
 --
@@ -35,8 +39,10 @@ todoImpl ''Monad ''Res
 type StateReader e a = State e a
 
 stateLocal :: (e -> e) -> StateReader e a -> StateReader e a
-stateLocal = todo "stateLocal"
-
+stateLocal f act = do
+  ctx0 <- get
+  put $ f ctx0
+  act <* put ctx0
 
 -- 2.3. Журнал вложенного действия.
 --
@@ -51,8 +57,13 @@ stateTell :: Monoid w => w -> StateWriter w ()
 stateTell entry = modify (<> entry)
 
 stateListen :: Monoid w => StateWriter w a -> StateWriter w (a, w)
-stateListen = todo "stateListen"
-
+stateListen act = do
+  journal0 <- get
+  put mempty
+  res <- act
+  j <- get
+  put $ journal0 <> j
+  pure (res, j)
 
 -- 2.4. Числа Фибоначчи через IORef.
 --
@@ -77,16 +88,26 @@ whileM_
   => m Bool -- Вычисление, возвращающее условие цикла.
   -> m a    -- Тело цикла.
   -> m ()   -- Эффекты вычисления.
-whileM_ = todo "whileM_"
+whileM_ condM actM = do
+  cond <- condM
+  when cond $ actM *> whileM_ condM actM
 
 -- Функция, которая уменьшает значение в заданной ячейке памяти на единицу.
 decrementIORef :: Num n => IORef n -> IO ()
-decrementIORef = todo "decrementIORef"
+decrementIORef = (`modifyIORef'` (\x -> x-1))
 
 -- Функция, вычисляющая n-ое число Фибоначчи с использованием `IORef`.
 fibIO :: Int -> IO Integer
-fibIO = todo "fibIO"
-
+fibIO n0 = do
+  prev <- newIORef 0
+  curr <- newIORef 1
+  n <- newIORef n0
+  whileM_ ((> 0) <$> readIORef n) do
+    tmp <- (+) <$> readIORef prev <*> readIORef curr
+    writeIORef prev =<< readIORef curr
+    writeIORef curr tmp
+    decrementIORef n
+  readIORef prev
 
 -- 2.5. Два шага генератора.
 --
@@ -102,7 +123,10 @@ runMonadRandom :: MonadRandom a -> Int -> (a, StdGen)
 runMonadRandom (MonadRandom action) seed = runState action (mkStdGen seed)
 
 nextInt :: MonadRandom Int
-nextInt = todo "nextInt"
+nextInt = MonadRandom do
+  (num, st) <- gets uniform
+  put st
+  pure num
 
 drawPair :: MonadRandom (Int, Int)
-drawPair = todo "drawPair"
+drawPair = (,) <$> nextInt <*> nextInt
